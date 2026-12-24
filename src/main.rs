@@ -63,6 +63,24 @@ fn main() {
                 }
             }
         }
+        Some("connect") => {
+            attach_console();
+            if args.iter().any(|a| a == "--help" || a == "-h") {
+                print_connect_help();
+                return;
+            }
+            if let Err(e) = cli_connect(&args[1..]) {
+                eprintln!("error: {e:#}");
+                std::process::exit(1);
+            }
+        }
+        Some(arg) if arg.to_ascii_lowercase().starts_with("speakerss://") => {
+            attach_console();
+            if let Err(e) = cli_connect(&args) {
+                eprintln!("error: {e:#}");
+                std::process::exit(1);
+            }
+        }
         Some("models") => {
             attach_console();
             let cfg = config::Config::load();
@@ -167,6 +185,7 @@ fn print_help() {
         println!("speakerss --settings open the settings window");
     }
     println!("speakerss serve [options]                               run the remote transcription server");
+    println!("speakerss connect <speakerss://host:port?token=...>     configure and test a remote server");
     println!("speakerss discover                                      scan LAN for speakerss servers");
     println!("speakerss models                                        list available speech models");
     println!("speakerss download <catalog model id>                   download a speech model");
@@ -178,12 +197,67 @@ fn print_serve_help() {
     println!("speakerss serve [options]");
     println!("  --host <addr>           Bind address (default: 0.0.0.0, env: SPEAKERSS_HOST)");
     println!("  --port <port>           TCP port (default: 47810, env: SPEAKERSS_PORT)");
+    println!("  --public-host <host>    Host/IP printed in the Connect link (env: SPEAKERSS_PUBLIC_HOST)");
     println!("  --model <id>            Catalog model id or file:<path> (env: SPEAKERSS_MODEL)");
     println!("  --token <token>         Pairing token, or 'none' to disable auth (env: SPEAKERSS_TOKEN)");
     println!("  --name <name>           Display name shown to clients (env: SPEAKERSS_SERVER_NAME)");
     println!("  --cpu                   Force CPU inference");
     println!("  --acceleration <val>    auto | cpu | gpu:<name> (env: SPEAKERSS_ACCELERATION)");
     println!("  --no-discovery          Disable UDP LAN discovery responder");
+}
+
+fn print_connect_help() {
+    println!("speakerss connect <link | host:port> [token] [--no-test]");
+    println!("  Examples:");
+    println!("    speakerss connect speakerss://100.108.181.68:47810?token=0d5e6496988debfc17f120cb");
+    println!("    speakerss connect 100.108.181.68:47810 0d5e6496988debfc17f120cb");
+    println!("  Options:");
+    println!("    --no-test             Save without verifying connectivity first");
+}
+
+fn cli_connect(args: &[String]) -> anyhow::Result<()> {
+    let mut skip_test = false;
+    let mut positional: Vec<&str> = Vec::new();
+    for a in args {
+        match a.as_str() {
+            "--no-test" | "--skip-test" => skip_test = true,
+            other if other.starts_with("--") => anyhow::bail!("unknown flag '{other}'. Run `speakerss connect --help`."),
+            other => positional.push(other),
+        }
+    }
+    let raw = match positional.as_slice() {
+        [one] => one.to_string(),
+        [addr, tok] => format!("{addr} {tok}"),
+        _ => anyhow::bail!("usage: speakerss connect <speakerss://host:port?token=...> [--no-test]"),
+    };
+    let parsed = config::parse_connection_link(&raw)
+        .ok_or_else(|| anyhow::anyhow!("could not parse server link '{raw}'"))?;
+
+    let mut cfg = config::Config::load();
+    let address_changed = cfg.remote.address != parsed.address;
+    let token = match parsed.token {
+        Some(t) => t,
+        None if address_changed => String::new(),
+        None => cfg.remote.token.clone(),
+    };
+
+    if !skip_test {
+        let info = remote::probe(&parsed.address, &token, std::time::Duration::from_secs(5))?;
+        let compute = if info.model_info.device.is_empty() {
+            info.model_info.backend
+        } else {
+            format!("{} · {}", info.model_info.backend, info.model_info.device)
+        };
+        let streams = if info.model_info.supports_streaming { " · streams" } else { "" };
+        println!("Connected to {} ({}) · {} ({compute}{streams})", info.name, parsed.address, info.model_name);
+    }
+
+    cfg.remote.mode = config::ProcessingMode::Remote;
+    cfg.remote.address = parsed.address.clone();
+    cfg.remote.token = token;
+    cfg.save()?;
+    println!("Saved remote server {}. Running tray app will switch automatically.", parsed.address);
+    Ok(())
 }
 
 #[cfg(windows)]

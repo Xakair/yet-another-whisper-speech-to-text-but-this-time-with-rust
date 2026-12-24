@@ -24,6 +24,7 @@ const DEFAULT_SERVER_MODEL: &str = "handy-computer/parakeet-unified-en-0.6b-gguf
 pub struct ServeOptions {
     pub host: String,
     pub port: u16,
+    pub public_host: Option<String>,
     pub model: Option<String>,
     pub acceleration: String,
     pub token: Option<String>,
@@ -39,6 +40,10 @@ impl ServeOptions {
             .ok()
             .and_then(|s| s.parse().ok())
             .unwrap_or(DEFAULT_SERVER_PORT);
+        let mut public_host = std::env::var("SPEAKERSS_PUBLIC_HOST")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
         let mut model = std::env::var("SPEAKERSS_MODEL")
             .ok()
             .filter(|s| !s.trim().is_empty())
@@ -71,6 +76,10 @@ impl ServeOptions {
                     let raw = args.get(i).ok_or_else(|| anyhow!("--port requires a value"))?;
                     port = raw.parse().with_context(|| format!("invalid --port '{raw}'"))?;
                 }
+                "--public-host" => {
+                    i += 1;
+                    public_host = Some(args.get(i).ok_or_else(|| anyhow!("--public-host requires a value"))?.clone());
+                }
                 "--model" => {
                     i += 1;
                     model = Some(args.get(i).ok_or_else(|| anyhow!("--model requires a value"))?.clone());
@@ -98,7 +107,7 @@ impl ServeOptions {
             i += 1;
         }
 
-        Ok(ServeOptions { host, port, model, acceleration, token, name, discovery })
+        Ok(ServeOptions { host, port, public_host, model, acceleration, token, name, discovery })
     }
 }
 
@@ -278,6 +287,13 @@ struct ServerContext {
     port: u16,
 }
 
+fn detect_local_ip() -> Option<std::net::IpAddr> {
+    let sock = UdpSocket::bind("0.0.0.0:0").ok()?;
+    sock.connect("1.1.1.1:80").ok()?;
+    let ip = sock.local_addr().ok()?.ip();
+    (!ip.is_loopback() && !ip.is_unspecified()).then_some(ip)
+}
+
 pub fn run(options: ServeOptions) -> Result<()> {
     let cfg = Config::load();
     let token = resolve_server_token(options.token.as_deref());
@@ -317,6 +333,23 @@ pub fn run(options: ServeOptions) -> Result<()> {
         spawn_discovery(ctx.clone());
     }
 
+    let connect_host = options
+        .public_host
+        .clone()
+        .filter(|h| !h.trim().is_empty())
+        .or_else(|| (!matches!(options.host.as_str(), "0.0.0.0" | "::" | "[::]")).then(|| options.host.clone()))
+        .or_else(|| detect_local_ip().map(|ip| ip.to_string()))
+        .unwrap_or_else(|| "<server-ip>".to_string());
+    let connect_addr = if connect_host.contains(':') && !connect_host.starts_with('[') {
+        format!("[{connect_host}]:{}", ctx.port)
+    } else {
+        format!("{connect_host}:{}", ctx.port)
+    };
+    let connect_link = match &ctx.token {
+        Some(t) => format!("speakerss://{connect_addr}?token={t}"),
+        None => format!("speakerss://{connect_addr}"),
+    };
+
     eprintln!("========================================================");
     eprintln!(" speakerss server ready");
     eprintln!("   Name:      {}", ctx.name);
@@ -332,6 +365,7 @@ pub fn run(options: ServeOptions) -> Result<()> {
         Some(t) => eprintln!("   Token:     {t}"),
         None => eprintln!("   Token:     DISABLED (open access — use only on trusted networks)"),
     }
+    eprintln!("   Connect:   {connect_link}");
     eprintln!("   Discovery: {}", if options.discovery { format!("UDP port {DISCOVERY_PORT}") } else { "off".into() });
     eprintln!("========================================================");
 

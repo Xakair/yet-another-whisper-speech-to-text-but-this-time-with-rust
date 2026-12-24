@@ -6,14 +6,14 @@
 
 ARG BACKEND=cpu
 
-FROM docker.io/library/rust:1-bookworm AS builder
+FROM docker.io/library/rust:1-trixie AS builder
 ARG BACKEND
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         cmake \
         g++ \
         pkg-config \
-        $(if [ "$BACKEND" = "vulkan" ]; then echo "libvulkan-dev glslc"; fi) \
+        $(if [ "$BACKEND" = "vulkan" ]; then echo "libvulkan-dev glslc spirv-headers"; fi) \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /src
@@ -26,7 +26,7 @@ RUN if [ "$BACKEND" = "vulkan" ]; then \
         cargo build --release --locked; \
     fi
 
-FROM docker.io/library/debian:bookworm-slim AS runtime
+FROM docker.io/library/debian:trixie-slim AS runtime
 ARG BACKEND
 
 RUN apt-get update && apt-get install -y --no-install-recommends \

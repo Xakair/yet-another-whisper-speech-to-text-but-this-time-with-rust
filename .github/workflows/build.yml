@@ -1,0 +1,130 @@
+name: Build & Release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows-x64:
+    name: Windows x64 (exe + Vulkan DLLs)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-x64
+
+      - name: Fetch prebuilt transcribe.cpp Vulkan + CPU DLLs
+        shell: pwsh
+        run: pwsh -File scripts/fetch-native.ps1
+
+      - name: Run unit tests
+        run: cargo test --locked
+
+      - name: Build release executable
+        run: cargo build --release --locked
+
+      - name: Package Windows bundle
+        shell: pwsh
+        run: |
+          $stage = "dist/speakerss-windows-x64"
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          Copy-Item "target/release/speakerss.exe" $stage
+          Copy-Item "native/package/*.dll" $stage
+          Copy-Item "README.md" $stage
+          Compress-Archive -Path "$stage/*" -DestinationPath "dist/speakerss-windows-x64.zip" -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: speakerss-windows-x64
+          path: dist/speakerss-windows-x64.zip
+          if-no-files-found: error
+
+  linux-x64:
+    name: Linux x64 (${{ matrix.backend }})
+    runs-on: ubuntu-24.04
+    container:
+      image: docker.io/library/rust:1-trixie
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [cpu, vulkan]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          if [ "${{ matrix.backend }}" = "vulkan" ]; then
+            apt-get install -y --no-install-recommends cmake g++ pkg-config libvulkan-dev glslc spirv-headers
+          else
+            apt-get install -y --no-install-recommends cmake g++ pkg-config
+          fi
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-x64-${{ matrix.backend }}
+
+      - name: Run unit tests
+        if: matrix.backend == 'cpu'
+        env:
+          TRANSCRIBE_CMAKE_ARGS: -DGGML_NATIVE=OFF
+        run: cargo test --locked
+
+      - name: Build release binary (${{ matrix.backend }})
+        env:
+          TRANSCRIBE_CMAKE_ARGS: -DGGML_NATIVE=OFF
+        run: |
+          if [ "${{ matrix.backend }}" = "vulkan" ]; then
+            cargo build --release --locked --features vulkan
+          else
+            cargo build --release --locked
+          fi
+
+      - name: Package Linux binary
+        run: |
+          mkdir -p dist
+          tar -C target/release -czf "dist/speakerss-linux-x64-${{ matrix.backend }}.tar.gz" speakerss
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: speakerss-linux-x64-${{ matrix.backend }}
+          path: dist/speakerss-linux-x64-${{ matrix.backend }}.tar.gz
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: [windows-x64, linux-x64]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate checksums
+        working-directory: dist
+        run: sha256sum * > SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "${{ github.ref_name }}" >/dev/null 2>&1; then
+            gh release upload "${{ github.ref_name }}" dist/* --clobber
+          else
+            gh release create "${{ github.ref_name }}" dist/* --generate-notes
+          fi

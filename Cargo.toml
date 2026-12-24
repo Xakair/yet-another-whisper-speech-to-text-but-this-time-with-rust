@@ -22,7 +22,7 @@ rocm = ["transcribe-cpp/rocm"]
 
 [target.'cfg(windows)'.dependencies]
 cpal = "0.18"
-eframe = { version = "0.37", default-features = false, features = ["glow", "default_fonts"] }
+eframe = { version = "0.37", default-features = false, features = ["glow", "default_fonts", "clipboard"] }
 global-hotkey = "0.11"
 tray-icon = "0.28"
 arboard = { version = "3", default-features = false }

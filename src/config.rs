@@ -136,21 +136,157 @@ impl Default for Config {
     }
 }
 
+/// Parsed remote server connection details from a `speakerss://` link or `host:port token` string.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedServerLink {
+    pub address: String,
+    pub token: Option<String>,
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).ok();
+            if let Some(val) = hex.and_then(|h| u8::from_str_radix(h, 16).ok()) {
+                out.push(val);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn strip_scheme(s: &str) -> (&str, bool) {
+    let lower = s.to_ascii_lowercase();
+    for prefix in ["speakerss://", "http://", "https://", "tcp://"] {
+        if lower.starts_with(prefix) {
+            return (&s[prefix.len()..], true);
+        }
+    }
+    (s, false)
+}
+
+fn is_valid_host_token(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b':' | b'[' | b']'))
+}
+
+/// Format a shareable `speakerss://host:port?token=...` connection link.
+pub fn format_connection_link(address: &str, token: Option<&str>) -> Option<String> {
+    let normalized = normalize_server_address(address)?;
+    match token.map(str::trim).filter(|t| !t.is_empty()) {
+        Some(tok) => Some(format!("speakerss://{normalized}?token={tok}")),
+        None => Some(format!("speakerss://{normalized}")),
+    }
+}
+
+/// Parse a connection link or pasted server details into `(address, optional token)`.
+///
+/// Accepts:
+/// - `speakerss://host:port?token=abc` (also `http://`, `https://`, `tcp://`)
+/// - `speakerss://abc@host:port`
+/// - Server log snippets containing a `speakerss://...` URI
+/// - Whitespace/newline-separated `host:port token`
+/// - Plain `host:port` or hostname
+pub fn parse_connection_link(raw: &str) -> Option<ParsedServerLink> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    // If a pasted log/banner contains a `speakerss://` URI anywhere, extract it first.
+    let lower = trimmed.to_ascii_lowercase();
+    if let Some(idx) = lower.find("speakerss://") {
+        let rest = &trimmed[idx..];
+        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        let candidate = rest[..end].trim_end_matches(|c| matches!(c, ')' | ',' | '.' | '>' | '"' | '\'' | '`'));
+        return parse_uri_like(candidate);
+    }
+
+    // Direct URI-like string (single token with scheme, `?token=`, or `token@host`).
+    if !trimmed.contains(char::is_whitespace) {
+        return parse_uri_like(trimmed);
+    }
+
+    // Two-part paste: `<host[:port]> <token>` (space or newline separated).
+    let parts: Vec<&str> = trimmed.split_whitespace().collect();
+    if parts.len() == 2 {
+        let parsed = parse_uri_like(parts[0])?;
+        let tok = parts[1].trim();
+        let token = parsed.token.or_else(|| (!tok.is_empty()).then(|| tok.to_string()));
+        return Some(ParsedServerLink { address: parsed.address, token });
+    }
+
+    None
+}
+
+fn parse_uri_like(raw: &str) -> Option<ParsedServerLink> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains(char::is_whitespace) {
+        return None;
+    }
+    let (without_scheme, _had_scheme) = strip_scheme(trimmed);
+    let (before_query, query) = match without_scheme.split_once('?') {
+        Some((a, q)) => (a, Some(q)),
+        None => (without_scheme, None),
+    };
+    let mut token: Option<String> = None;
+    if let Some(q) = query {
+        for pair in q.split('&') {
+            if let Some((k, v)) = pair.split_once('=') {
+                if k.eq_ignore_ascii_case("token") {
+                    let decoded = percent_decode(v.trim());
+                    if !decoded.is_empty() {
+                        token = Some(decoded);
+                    }
+                }
+            }
+        }
+    }
+    let authority = before_query.split('/').next().unwrap_or("").trim();
+    let (userinfo, host_part) = match authority.rsplit_once('@') {
+        Some((u, h)) => (Some(u), h),
+        None => (None, authority),
+    };
+    if token.is_none() {
+        if let Some(u) = userinfo {
+            let u = u.trim().trim_start_matches(':');
+            if !u.is_empty() {
+                token = Some(percent_decode(u));
+            }
+        }
+    }
+    let host_part = host_part.trim();
+    if !is_valid_host_token(host_part) {
+        return None;
+    }
+    let address = normalize_server_address(host_part)?;
+    Some(ParsedServerLink { address, token })
+}
+
 /// Normalize a user-entered server address into `host:port`.
 /// Accepts `192.168.1.50`, `192.168.1.50:47810`, `http://server:47810/`, `[::1]:47810`, etc.
 pub fn normalize_server_address(raw: &str) -> Option<String> {
-    let mut s = raw.trim();
+    let s = raw.trim();
     if s.is_empty() {
         return None;
     }
-    for prefix in ["http://", "https://", "tcp://", "speakerss://"] {
-        if let Some(rest) = s.strip_prefix(prefix) {
-            s = rest;
-            break;
-        }
+    let (mut s, _) = strip_scheme(s);
+    if let Some((before_query, _)) = s.split_once('?') {
+        s = before_query;
     }
     if let Some((before_slash, _)) = s.split_once('/') {
         s = before_slash;
+    }
+    if let Some((_, after_at)) = s.rsplit_once('@') {
+        s = after_at;
     }
     let s = s.trim();
     if s.is_empty() {
@@ -402,5 +538,60 @@ mod tests {
         let b = generate_token();
         assert_eq!(a.len(), 24);
         assert_ne!(a, b);
+    }
+
+    #[test]
+    fn parses_and_formats_connection_links() {
+        assert_eq!(
+            parse_connection_link("speakerss://100.108.181.68:47810?token=0d5e6496988debfc17f120cb"),
+            Some(ParsedServerLink {
+                address: "100.108.181.68:47810".into(),
+                token: Some("0d5e6496988debfc17f120cb".into()),
+            })
+        );
+        assert_eq!(
+            parse_connection_link("speakerss://0d5e6496988debfc17f120cb@100.108.181.68"),
+            Some(ParsedServerLink {
+                address: "100.108.181.68:47810".into(),
+                token: Some("0d5e6496988debfc17f120cb".into()),
+            })
+        );
+        assert_eq!(
+            parse_connection_link("  Connect:   speakerss://192.168.1.30:47810?token=abc123  "),
+            Some(ParsedServerLink {
+                address: "192.168.1.30:47810".into(),
+                token: Some("abc123".into()),
+            })
+        );
+        assert_eq!(
+            parse_connection_link("192.168.1.30:47810\nabc123"),
+            Some(ParsedServerLink {
+                address: "192.168.1.30:47810".into(),
+                token: Some("abc123".into()),
+            })
+        );
+        assert_eq!(
+            parse_connection_link("speakerss://[::1]:47810?token=tok%201"),
+            Some(ParsedServerLink {
+                address: "[::1]:47810".into(),
+                token: Some("tok 1".into()),
+            })
+        );
+        assert_eq!(
+            parse_connection_link("192.168.1.30"),
+            Some(ParsedServerLink {
+                address: "192.168.1.30:47810".into(),
+                token: None,
+            })
+        );
+        assert_eq!(parse_connection_link("this is not a server link"), None);
+        assert_eq!(
+            format_connection_link("100.108.181.68", Some("secret")).as_deref(),
+            Some("speakerss://100.108.181.68:47810?token=secret")
+        );
+        assert_eq!(
+            format_connection_link("100.108.181.68:9000", None).as_deref(),
+            Some("speakerss://100.108.181.68:9000")
+        );
     }
 }

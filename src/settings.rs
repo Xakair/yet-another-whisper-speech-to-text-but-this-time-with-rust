@@ -80,6 +80,26 @@ fn gb(bytes: u64) -> String {
     if bytes >= 1_000_000_000 { format!("{:.1} GB", bytes as f64 / 1e9) } else { format!("{} MB", bytes / 1_000_000) }
 }
 
+fn read_clipboard_text() -> Result<String, String> {
+    let mut clipboard = arboard::Clipboard::new().map_err(|e| format!("Could not access clipboard: {e}"))?;
+    clipboard.get_text().map_err(|_| "Clipboard does not contain text.".to_string())
+}
+
+fn write_clipboard_text(text: &str) -> Result<(), String> {
+    let mut clipboard = arboard::Clipboard::new().map_err(|e| format!("Could not access clipboard: {e}"))?;
+    clipboard.set_text(text.to_string()).map_err(|e| format!("Could not copy to clipboard: {e}"))
+}
+
+fn looks_like_connection_link(s: &str) -> bool {
+    let lower = s.trim().to_ascii_lowercase();
+    lower.contains("://") || lower.contains("?token=") || lower.contains(char::is_whitespace)
+}
+
+fn should_auto_split_on_edit(s: &str) -> bool {
+    looks_like_connection_link(s)
+        && config::parse_connection_link(s).is_some_and(|p| p.token.is_some())
+}
+
 /// "CommandOrControl+Shift+Space" -> "Ctrl + Shift + Space"
 pub fn pretty_hotkey(spec: &str) -> String {
     spec.split('+')
@@ -313,35 +333,124 @@ impl Settings {
         ui.checkbox(&mut self.config.show_indicator, "Show a \"Listening\" indicator at the bottom of the screen");
     }
 
+    fn start_remote_test(&mut self, ctx: &egui::Context) {
+        let addr = self.config.remote.address.trim().to_string();
+        if addr.is_empty() {
+            return;
+        }
+        *self.remote_test.lock().unwrap() = TestState::Testing;
+        let token = self.config.remote.token.clone();
+        let slot = self.remote_test.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let result = match remote::probe(&addr, &token, Duration::from_secs(4)) {
+                Ok(info) => TestState::Ok(info),
+                Err(e) => TestState::Err(format!("{e:#}")),
+            };
+            *slot.lock().unwrap() = result;
+            ctx.request_repaint();
+        });
+    }
+
+    fn apply_connection_link(&mut self, raw: &str, ctx: &egui::Context) -> bool {
+        let Some(parsed) = config::parse_connection_link(raw) else {
+            return false;
+        };
+        let address_changed = self.config.remote.address != parsed.address;
+        self.config.remote.mode = ProcessingMode::Remote;
+        self.config.remote.address = parsed.address;
+        if let Some(tok) = parsed.token {
+            self.config.remote.token = tok;
+        } else if address_changed {
+            self.config.remote.token.clear();
+        }
+        self.message.clear();
+        self.start_remote_test(ctx);
+        true
+    }
+
     fn processing_section(&mut self, ui: &mut egui::Ui) {
         ui.strong("Processing");
+        let mut paste_link_clicked = false;
         ui.horizontal(|ui| {
             ui.radio_value(&mut self.config.remote.mode, ProcessingMode::Local, "This device (local)");
             ui.radio_value(&mut self.config.remote.mode, ProcessingMode::Remote, "Remote server");
+            if ui
+                .small_button("Paste server link")
+                .on_hover_text("Paste a speakerss://host:port?token=... link from your clipboard to connect in one step")
+                .clicked()
+            {
+                paste_link_clicked = true;
+            }
         });
+        if paste_link_clicked {
+            match read_clipboard_text() {
+                Ok(text) => {
+                    if !self.apply_connection_link(&text, ui.ctx()) {
+                        self.message =
+                            "Clipboard didn't contain a valid server link (expected speakerss://host:port?token=... or host:port).".into();
+                    }
+                }
+                Err(e) => self.message = e,
+            }
+        }
 
         if self.config.remote.mode != ProcessingMode::Remote {
             return;
         }
 
         ui.add_space(4.0);
+        let mut pending_link: Option<String> = None;
+        let mut clipboard_err: Option<String> = None;
         egui::Grid::new("remote_server_grid").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
             ui.label("Server address");
-            ui.add(
-                egui::TextEdit::singleline(&mut self.config.remote.address)
-                    .hint_text("192.168.1.50:47810 or server-hostname")
-                    .desired_width(320.0),
-            );
+            ui.horizontal(|ui| {
+                let resp = ui.add(
+                    egui::TextEdit::singleline(&mut self.config.remote.address)
+                        .hint_text("192.168.1.50:47810 or speakerss://host:port?token=…")
+                        .desired_width(300.0),
+                );
+                if resp.changed() && should_auto_split_on_edit(&self.config.remote.address) {
+                    pending_link = Some(self.config.remote.address.clone());
+                }
+                if ui.small_button("Paste").clicked() {
+                    match read_clipboard_text() {
+                        Ok(text) => {
+                            if looks_like_connection_link(&text) {
+                                pending_link = Some(text);
+                            } else {
+                                self.config.remote.address = text.trim().to_string();
+                            }
+                        }
+                        Err(e) => clipboard_err = Some(e),
+                    }
+                }
+            });
             ui.end_row();
 
             ui.label("Pairing token");
             ui.horizontal(|ui| {
-                ui.add(
+                let resp = ui.add(
                     egui::TextEdit::singleline(&mut self.config.remote.token)
                         .password(!self.show_token)
-                        .hint_text("Paste token from server logs")
-                        .desired_width(260.0),
+                        .hint_text("Paste token or full speakerss:// link")
+                        .desired_width(240.0),
                 );
+                if resp.changed() && should_auto_split_on_edit(&self.config.remote.token) {
+                    pending_link = Some(self.config.remote.token.clone());
+                }
+                if ui.small_button("Paste").clicked() {
+                    match read_clipboard_text() {
+                        Ok(text) => {
+                            if looks_like_connection_link(&text) {
+                                pending_link = Some(text);
+                            } else {
+                                self.config.remote.token = text.trim().to_string();
+                            }
+                        }
+                        Err(e) => clipboard_err = Some(e),
+                    }
+                }
                 let toggle = if self.show_token { "Hide" } else { "Show" };
                 if ui.small_button(toggle).clicked() {
                     self.show_token = !self.show_token;
@@ -349,6 +458,12 @@ impl Settings {
             });
             ui.end_row();
         });
+        if let Some(err) = clipboard_err {
+            self.message = err;
+        }
+        if let Some(raw) = pending_link {
+            let _ = self.apply_connection_link(&raw, ui.ctx());
+        }
 
         ui.horizontal(|ui| {
             let scanning = *self.lan_scanning.lock().unwrap();
@@ -372,22 +487,25 @@ impl Settings {
             let testing = matches!(&*self.remote_test.lock().unwrap(), TestState::Testing);
             let has_addr = !self.config.remote.address.trim().is_empty();
             if ui.add_enabled(!testing && has_addr, egui::Button::new("Test connection")).clicked() {
-                *self.remote_test.lock().unwrap() = TestState::Testing;
-                let addr = self.config.remote.address.clone();
-                let token = self.config.remote.token.clone();
-                let slot = self.remote_test.clone();
-                let ctx = ui.ctx().clone();
-                std::thread::spawn(move || {
-                    let result = match remote::probe(&addr, &token, Duration::from_secs(4)) {
-                        Ok(info) => TestState::Ok(info),
-                        Err(e) => TestState::Err(format!("{e:#}")),
-                    };
-                    *slot.lock().unwrap() = result;
-                    ctx.request_repaint();
-                });
+                self.start_remote_test(ui.ctx());
             }
             if testing {
                 ui.spinner();
+            }
+
+            if ui
+                .add_enabled(has_addr, egui::Button::new("Copy link"))
+                .on_hover_text("Copy a shareable speakerss:// link for another device")
+                .clicked()
+            {
+                if let Some(link) =
+                    config::format_connection_link(&self.config.remote.address, Some(&self.config.remote.token))
+                {
+                    match write_clipboard_text(&link) {
+                        Ok(()) => self.message = "Copied server link to clipboard.".into(),
+                        Err(e) => self.message = e,
+                    }
+                }
             }
         });
 
@@ -482,7 +600,7 @@ impl Settings {
             }
         });
         ui.label(
-            RichText::new("Server setup: run `podman compose up -d` on your server and copy the pairing token from `podman compose logs`.")
+            RichText::new("Tip: copy the `speakerss://…` link from your server logs and click \"Paste server link\" or paste it into either box above.")
                 .small()
                 .weak(),
         );

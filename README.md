@@ -68,17 +68,22 @@ Make sure TCP port `47810` (and UDP `47809` for LAN auto-discovery) are allowed 
 
 ### 2. Connect from your laptop
 
-Open **Settings** (left-click the tray icon) → **Processing**:
+**Fastest (one copy + one click):**
+Copy the `speakerss://<host>:<port>?token=<token>` link from the server logs, then either:
+- Open **Settings** (left-click the tray icon) → **Processing** → click **Paste server link** (or paste the link directly into the **Server address** field), **or**
+- Run `speakerss connect "speakerss://<host>:<port>?token=<token>"` in a terminal (the running tray app picks it up automatically).
 
-1. Select **Remote server**.
-2. Click **Scan LAN** (or enter your server's `host:47810` / Tailscale IP).
+**Or manually:**
+1. Open **Settings** → **Processing** and select **Remote server**.
+2. Click **Scan LAN** (or paste your server's `host:47810` / Tailscale IP).
 3. Paste the pairing token from the server logs and click **Test connection**.
 4. Choose whether to enable **Fall back to local model if server is unreachable** (on by default).
 
 ## CLI
 
 ```
-speakerss serve [--port 47810] [--model <id>] [--token <tok>] [--cpu]
+speakerss serve [--port 47810] [--public-host <ip>] [--model <id>] [--token <tok>] [--cpu]
+speakerss connect "speakerss://<host>:47810?token=<tok>"               # save & test remote server
 speakerss discover                                                     # scan LAN for servers
 speakerss models                                                       # list catalog & installed models
 speakerss transcribe meeting.wav [--live] [--cpu] [--server host:port] # same pipeline, prints the text

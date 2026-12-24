@@ -20,6 +20,8 @@ services:
       SPEAKERSS_TOKEN: ${SPEAKERSS_TOKEN:-}
       # Friendly name shown in LAN discovery and the laptop's tray status.
       SPEAKERSS_SERVER_NAME: ${SPEAKERSS_SERVER_NAME:-}
+      # Optional public/Tailscale/LAN host or IP used in the `Connect: speakerss://...` log line.
+      SPEAKERSS_PUBLIC_HOST: ${SPEAKERSS_PUBLIC_HOST:-}
       # auto | cpu | gpu:<device name>
       SPEAKERSS_ACCELERATION: ${SPEAKERSS_ACCELERATION:-auto}
       # Answer UDP LAN discovery probes on port 47809.
