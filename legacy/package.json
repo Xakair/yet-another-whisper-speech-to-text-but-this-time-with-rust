@@ -1,0 +1,22 @@
+{
+  "name": "speakerss",
+  "version": "0.1.0",
+  "description": "Standalone local voice transcription (transcribe.cpp) with model manager, silence cutting and LAN offload",
+  "type": "module",
+  "main": "electron/main.cjs",
+  "bin": {
+    "speakerss": "src/cli.js"
+  },
+  "scripts": {
+    "start": "electron .",
+    "serve": "node src/cli.js serve",
+    "test": "node --test test/"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "transcribe-cpp": "0.4.1"
+  },
+  "devDependencies": {
+    "electron": "^45.4.1"
+  }
+}

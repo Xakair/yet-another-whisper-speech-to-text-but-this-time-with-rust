@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>speakerss</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><span class="dot" id="engineDot"></span> speakerss</div>
+    <nav class="tabs" role="tablist">
+      <button role="tab" data-tab="dictate" aria-selected="true">Dictate</button>
+      <button role="tab" data-tab="models">Models</button>
+      <button role="tab" data-tab="network">Network</button>
+      <button role="tab" data-tab="settings">Settings</button>
+    </nav>
+    <div class="engine-line" id="engineLine">…</div>
+  </header>
+
+  <main>
+    <!-- DICTATE -->
+    <section id="tab-dictate" class="tab active">
+      <div class="recorder">
+        <button id="recordBtn" class="record" aria-label="Start recording"><span></span></button>
+        <div class="rec-meta">
+          <div id="recState" class="rec-state">Ready</div>
+          <canvas id="meter" width="320" height="36" aria-hidden="true"></canvas>
+          <div class="hint" id="hotkeyHint"></div>
+        </div>
+      </div>
+      <div class="result-box">
+        <textarea id="result" placeholder="Your transcript appears here." rows="7"></textarea>
+        <div class="result-actions">
+          <span id="stats" class="stats"></span>
+          <button id="copyBtn" class="ghost">Copy</button>
+        </div>
+      </div>
+      <label class="dropzone" id="dropzone">
+        <input type="file" id="fileInput" accept="audio/*,video/*,.wav,.mp3,.m4a,.ogg,.flac,.webm" hidden>
+        Drop an audio file here or <u>choose one</u> to transcribe it.
+      </label>
+      <div id="history" class="history"></div>
+    </section>
+
+    <!-- MODELS -->
+    <section id="tab-models" class="tab">
+      <div class="device-card" id="deviceCard"></div>
+      <h2>Best for this device</h2>
+      <div class="picks" id="picks"></div>
+      <div class="model-tools">
+        <input id="modelSearch" type="search" placeholder="Search models">
+        <select id="modelLang" aria-label="Language"></select>
+        <select id="modelSort" aria-label="Sort">
+          <option value="fit">Best fit</option>
+          <option value="accuracy">Most accurate</option>
+          <option value="speed">Fastest</option>
+          <option value="size">Smallest</option>
+        </select>
+        <label class="check"><input type="checkbox" id="installedOnly"> Installed only</label>
+      </div>
+      <div class="model-list" id="modelList"></div>
+      <p class="fine">Speed is seconds to transcribe 30 s of audio on this device's tier; error is word error rate. Numbers are from Handy's transcribe.cpp benchmark.</p>
+      <h2>Your own models &amp; folders</h2>
+      <p class="fine">Models already on disk are used in place, nothing is copied. Scanned folders:</p>
+      <ul class="sources" id="sources"></ul>
+      <div class="row">
+        <input id="folderInput" placeholder="Add a folder with .gguf models, e.g. D:\models">
+        <button id="addFolderBtn">Add folder</button>
+        <button id="rescanBtn" class="ghost">Rescan</button>
+      </div>
+      <div class="model-list" id="customList"></div>
+    </section>
+
+    <!-- NETWORK -->
+    <section id="tab-network" class="tab">
+      <h2>Where transcription runs</h2>
+      <div class="segmented" id="engineMode">
+        <button data-mode="local">This device</button>
+        <button data-mode="remote">Another device on my network</button>
+      </div>
+      <div id="remoteBox" class="panel">
+        <div class="row">
+          <button id="scanBtn">Scan network</button>
+          <span class="fine" id="scanState"></span>
+        </div>
+        <div id="found" class="found"></div>
+        <label>Device address <input id="remoteUrl" placeholder="http://192.168.1.20:47810"></label>
+        <label>Pairing token <input id="remoteToken" placeholder="shown on the other device"></label>
+        <div class="row"><button id="saveRemoteBtn">Save &amp; test</button><span class="fine" id="remoteState"></span></div>
+        <p class="fine">If the other device is unreachable, speakerss falls back to a local model when one is installed.</p>
+      </div>
+      <h2>Share this device</h2>
+      <div class="panel">
+        <label class="check"><input type="checkbox" id="lanEnabled"> Let other devices on my network transcribe here</label>
+        <label>Device name <input id="lanName"></label>
+        <label>Port <input id="lanPort" type="number" min="1024" max="65535"></label>
+        <div id="lanInfo" class="lan-info"></div>
+        <p class="fine">Changes to sharing take effect after restarting speakerss. Only transcription is exposed; settings stay local.</p>
+      </div>
+    </section>
+
+    <!-- SETTINGS -->
+    <section id="tab-settings" class="tab">
+      <div class="grid">
+        <label>Microphone <select id="micSelect"></select></label>
+        <label>Language <select id="langSelect"></select></label>
+        <label>Acceleration <select id="accelSelect"></select></label>
+        <label>Unload model when idle
+          <select id="unloadSelect">
+            <option value="0">Immediately</option><option value="2">After 2 min</option><option value="5">After 5 min</option>
+            <option value="15">After 15 min</option><option value="60">After 1 hour</option><option value="-1">Never</option>
+          </select>
+        </label>
+        <label>Global shortcut (desktop app) <input id="hotkeyInput" placeholder="CommandOrControl+Alt+Space"></label>
+        <label>After transcribing
+          <select id="outputSelect"><option value="paste">Paste into the active app</option><option value="clipboard">Copy to clipboard</option><option value="none">Only show it here</option></select>
+        </label>
+        <label>Auto-stop after silence
+          <select id="autoStopSelect"><option value="0">Off</option><option value="1.5">1.5 s</option><option value="2.5">2.5 s</option><option value="4">4 s</option></select>
+        </label>
+      </div>
+      <div class="checks">
+        <label class="check"><input type="checkbox" id="filterSilence"> Cut silence before transcribing (Silero VAD)</label>
+        <label class="check"><input type="checkbox" id="removeFillers"> Remove filler words (uh, um, hmm…)</label>
+        <label class="check"><input type="checkbox" id="translate"> Translate to English (models that support it)</label>
+      </div>
+      <label>Custom words <span class="fine">one per line; optional misheard forms after a colon, e.g. <code>Kubernetes: cube and eighties, kubernetis</code></span>
+        <textarea id="customWords" rows="5"></textarea>
+      </label>
+      <h2>Cleanup with a local LLM (optional)</h2>
+      <div class="grid">
+        <label class="check"><input type="checkbox" id="cleanupEnabled"> Clean punctuation and corrections with Ollama</label>
+        <label>Ollama URL <input id="cleanupUrl"></label>
+        <label>Ollama model <input id="cleanupModel" placeholder="e.g. gemma3:4b"></label>
+      </div>
+      <div class="row"><button id="saveSettingsBtn">Save settings</button><span class="fine" id="settingsState"></span></div>
+    </section>
+  </main>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

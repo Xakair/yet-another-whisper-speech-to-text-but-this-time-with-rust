@@ -1,0 +1,4 @@
+/target
+/native/package
+/legacy/node_modules
+.env

@@ -1,0 +1,13 @@
+# AMD / Intel GPU acceleration (Vulkan) override for Podman Compose:
+#   podman compose -f compose.yaml -f compose.vulkan.yaml up -d --build
+
+services:
+  speakerss:
+    build:
+      args:
+        BACKEND: vulkan
+    image: speakerss-server:vulkan
+    devices:
+      - /dev/dri:/dev/dri
+    security_opt:
+      - label=disable

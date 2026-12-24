@@ -1,0 +1,7 @@
+target/
+legacy/
+native/
+.git/
+.env
+*.log
+*.wav

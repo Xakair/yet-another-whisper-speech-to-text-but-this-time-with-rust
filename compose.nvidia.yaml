@@ -1,0 +1,14 @@
+# NVIDIA GPU acceleration (Vulkan via Podman CDI) override for Podman Compose:
+#   podman compose -f compose.yaml -f compose.nvidia.yaml up -d --build
+# Requires NVIDIA Container Toolkit with CDI configured (`nvidia-ctk cdi generate`).
+
+services:
+  speakerss:
+    build:
+      args:
+        BACKEND: vulkan
+    image: speakerss-server:vulkan
+    devices:
+      - nvidia.com/gpu=all
+    security_opt:
+      - label=disable

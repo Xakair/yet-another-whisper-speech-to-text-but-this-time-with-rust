@@ -1,0 +1,35 @@
+services:
+  speakerss:
+    build:
+      context: .
+      dockerfile: Containerfile
+      args:
+        BACKEND: ${SPEAKERSS_BACKEND:-cpu}
+    image: speakerss-server:${SPEAKERSS_BACKEND:-cpu}
+    container_name: speakerss
+    restart: unless-stopped
+    ports:
+      - "${SPEAKERSS_PORT:-47810}:47810/tcp"
+      - "47809:47809/udp"
+    volumes:
+      - speakerss_data:/data
+    environment:
+      # Model to auto-download & serve on first boot (run `speakerss models` to see all options).
+      SPEAKERSS_MODEL: ${SPEAKERSS_MODEL:-handy-computer/parakeet-unified-en-0.6b-gguf}
+      # Pairing token for clients. Leave empty to auto-generate one on first boot (shown in logs).
+      SPEAKERSS_TOKEN: ${SPEAKERSS_TOKEN:-}
+      # Friendly name shown in LAN discovery and the laptop's tray status.
+      SPEAKERSS_SERVER_NAME: ${SPEAKERSS_SERVER_NAME:-}
+      # auto | cpu | gpu:<device name>
+      SPEAKERSS_ACCELERATION: ${SPEAKERSS_ACCELERATION:-auto}
+      # Answer UDP LAN discovery probes on port 47809.
+      SPEAKERSS_DISCOVERY: ${SPEAKERSS_DISCOVERY:-true}
+    healthcheck:
+      test: ["CMD", "speakerss", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      start_period: 120s
+      retries: 3
+
+volumes:
+  speakerss_data:
